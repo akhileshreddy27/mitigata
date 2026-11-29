@@ -18,7 +18,9 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import analysis as A, clean as CL, config as C, diagnosis as G, forecast as F, plan as PL
+import math
+
+from . import analysis as A, clean as CL, config as C, diagnosis as G, forecast as F, plan as PL, reconcile as RC
 from .motion import run as MR
 
 
@@ -83,8 +85,12 @@ def run(raw: str, root: str = ".", use_llm: bool = False) -> dict:
 
     # ---------------- Part B: motions and lists
     m2, m2f = PL.linkedin_speed_to_lead(data["leads"], d)
-    m4, m4deals = PL.enterprise_deal_desk(fc["scored_open_deals"])
+    rb_mean = float(fc["backtest_block_b"]["realised_over_model"].mean())
+    m4, m4deals, m3_funnel = PL.enterprise_deal_desk(fc["scored_open_deals"], rb_mean)
     _w(m4deals, pb / "enterprise_deal_desk_top40.csv")
+    _w(m3_funnel, pb / "funnel_m3_enterprise_desk.csv")
+    _w(m2f.pop("funnel"), pb / "funnel_m2_linkedin.csv")
+    _w(PL.outbound_refocus_table(d, data["campaigns"]), pb / "funnel_m4_outbound_lists.csv")
     lists, nl_val = PL.new_logo_lists(d, data["accounts"], data["leads"], data["contacts"])
     _w(lists["LinkedIn"], pb / "target_list_linkedin_new_logos.csv")
     _w(lists["Outbound Calling"], pb / "target_list_outbound_calling_new_logos.csv")
@@ -113,12 +119,26 @@ def run(raw: str, root: str = ".", use_llm: bool = False) -> dict:
         {"motion": "Protect: reassign 260 orphaned open deals within 10 days", "channel": "Hygiene",
          "owner": "Pod managers", "confidence": "High (protects base)", "low_cr": 0.0, "base_cr": 0.0, "high_cr": 0.0},
     ])
-    motions["note"] = ["Part C, motion_sizing.csv",
+    motions["note"] = ["Part C: 4-person desk, all 1,528 CRQ clients by 26 Feb, 20% wait-list holdout, 25% incrementality haircut",
                        f"{m2f['genuine_leads_per_month']:.0f} genuine leads/mo; conversion {m2f['current_conversion']:.0%} -> {m2f['sla_conversion']:.0%}; half the gap treated as causal",
-                       "+2 / +5 / +8 pt win probability on the top 40 deals by value",
+                       "+2 / +5 / +8 pt win probability on the top 40 deals by value, calibrated like the forecast",
                        "Cut cells win 10-11%; refocused cells win 18-20%; capacity freed for M1",
                        f"INR {orphan['deal_id'].map(sc['expected_fy27_inr']).sum() / C.CR:.1f} Cr of the base forecast sits on deals with no active owner"]
     _w(motions, pb / "plan_on_a_page.csv")
+
+    # ---------------- Part A: reconciliations and sensitivities
+    rec, rec_info = RC.plan_reconciliation(fc, motions, fin)
+    _w(rec, pa / "reconciliation_forecast_plan_stretch.csv")
+    _w(RC.sensitivity(d, data["stage_history"], fin, fc), pa / "forecast_sensitivity.csv")
+    _w(RC.block_b_by_stage(fc), pa / "forecast_block_b_by_stage.csv", index=True)
+    created, windows = RC.block_c_explainer(d, fc)
+    _w(created, pa / "forecast_block_c_creation_history.csv")
+    _w(windows, pa / "forecast_block_c_reference_windows.csv")
+    prod_hist, cap_info = RC.capacity_vs_pipeline(data["targets"], data["reps"], fin, fc["forecast_summary"], data["hiring_plan"])
+    _w(prod_hist, pa / "capacity_productivity_history.csv")
+    ov = RC.overlap_checks(d, data["line_items"], ec, data["products"])
+    _w(ov, pb / "overlap_checks_existing_client_motion.csv")
+    commit_cr = 5 * math.floor((cap_info["landing_capacity_trend_cr"] + motions["low_cr"].sum()) / 5)
 
     head = {
         "board_target_cr": C.BOARD_TARGET_INR / C.CR,
@@ -130,7 +150,12 @@ def run(raw: str, root: str = ".", use_llm: bool = False) -> dict:
         "pipeline_live_cr": float(pbr.loc[pbr["step"] == "Live pipeline", "inr"].iloc[0] / C.CR),
         "pipeline_live_fy27_cr": float(pbr["inr"].iloc[-1] / C.CR),
         "forecast_cr": {k: round(float(v) / C.CR, 1) for k, v in base.items()},
-        "motions_cr": {s: round(float(motions[f"{s}_cr"].sum()), 1) for s in ["low", "base", "high"]},
+        "motions_cr": {s: round(float(motions[f"{s}_cr"].sum()), 2) for s in ["low", "base", "high"]},
+        "plan_adjusted_cr": float(rec.loc[rec["line"] == "= Plan-adjusted forecast", "inr_cr"].iloc[0]),
+        "stretch": {k: (float(v) if not isinstance(v, int) else v) for k, v in rec_info.items()},
+        "capacity_views": {k: float(v) for k, v in cap_info.items() if not isinstance(v, str)} | {"best_month": cap_info["best_month"]},
+        "commit_cr": commit_cr, "stretch_cr": 350.0,
+        "commit_rule": "capacity view with the 13-month productivity trend + plan motions at their low case, rounded down to the nearest 5",
         "win_rate_crm": float(wr.loc["Total", "crm_win_rate"]), "win_rate_clean": float(wr.loc["Total", "win_rate_count"]),
         "cycle_median_days": float(cyc.loc["Total", "median_days"]),
         "collection_rate_fy27": float(col.loc["Total", "collection_rate"]),

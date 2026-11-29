@@ -57,7 +57,8 @@ def _history(d: pd.DataFrame, sh: pd.DataFrame) -> pd.DataFrame:
     return h
 
 
-def score_open_deals(d: pd.DataFrame, sh: pd.DataFrame) -> pd.DataFrame:
+def score_open_deals(d: pd.DataFrame, sh: pd.DataFrame, delay_days: int = 0) -> pd.DataFrame:
+    """delay_days > 0 stretches every remaining cycle (sensitivity only)."""
     h = _history(d, sh)
     by_stage = {s: g for s, g in h.groupby("stage")}
     o = d[d["is_open"] & ~d["is_excluded"] & d["amount_inr"].notna()].copy()
@@ -74,7 +75,7 @@ def score_open_deals(d: pd.DataFrame, sh: pd.DataFrame) -> pd.DataFrame:
         n = len(coh)
         p = coh["is_won"].mean() if n else 0.0
         winners = coh[coh["is_won"]]
-        rem = (winners["days_entry_to_close"] - r["age"]).clip(lower=0).to_numpy()
+        rem = (winners["days_entry_to_close"] - r["age"]).clip(lower=0).to_numpy() + delay_days
         if len(rem) == 0:
             shares = np.zeros(len(MONTHS))
             p_in_fy = 0.0
@@ -97,7 +98,7 @@ def score_open_deals(d: pd.DataFrame, sh: pd.DataFrame) -> pd.DataFrame:
 
 
 # ============================================================================ block C
-def new_pipeline_yield(d: pd.DataFrame) -> pd.DataFrame:
+def new_pipeline_yield(d: pd.DataFrame, delay_days: int = 0) -> pd.DataFrame:
     w = d[d["is_won"] & ~d["is_excluded"]]
     created = d[~d["is_excluded"]]
     recent = created[(created["create_date"] > C.SNAPSHOT_DATE - pd.DateOffset(months=3))].groupby("pod")["amount_inr"].sum()
@@ -108,7 +109,8 @@ def new_pipeline_yield(d: pd.DataFrame) -> pd.DataFrame:
         for k in range(1, 6):
             m0 = s + pd.Timedelta(days=1) + pd.DateOffset(months=k - 1)
             m1 = m0 + pd.DateOffset(months=1)
-            sel = w[(w["create_date"] > s) & (w["booking_date"] >= m0) & (w["booking_date"] < m1)]
+            bd = w["booking_date"] + pd.Timedelta(days=delay_days)
+            sel = w[(w["create_date"] > s) & (bd >= m0) & (bd < m1)]
             y = sel.groupby("pod")["amount_inr"].sum()
             for pod in C.SELLING_PODS:
                 rows.append({"ref_date": s.date(), "k": k, "pod": pod, "yield_inr": y.get(pod, 0.0),

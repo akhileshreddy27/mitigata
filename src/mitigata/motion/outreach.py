@@ -231,7 +231,7 @@ def validate_rewrite(original: dict, rewritten: dict) -> list[str]:
 
 def to_markdown(a: dict) -> str:
     lines = [
-        f"# {a['rank']:02d}. {a['account_name']} ({a['account_id']})", "",
+        f"# {a.get('queue_position', a['rank']):02d}. {a['account_name']} ({a['account_id']}), priority rank {a['rank']}", "",
         f"**Contact:** {a['contact_name']}, {a['contact_title']}  |  **Owner:** {a['owner']}  |  "
         f"**Lead SKU:** `{a['lead_sku']}`  |  **Play:** {a['lead_play']}  |  **Text source:** {a.get('text_source', 'template')}", "",
         "## Call script", "```", a["call_script"].rstrip(), "```", "",

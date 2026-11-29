@@ -89,6 +89,9 @@ def _inputs(root: Path):
 def build(root: str | Path = ".") -> Path:
     root = Path(root)
     rows, hiring = _inputs(root)
+    import json
+    head = json.loads((root / "outputs" / "part_a" / "headline.json").read_text())
+    pc = json.loads((root / "outputs" / "part_c" / "run_summary.json").read_text())
     wb = Workbook()
 
     # ------------------------------------------------------------------ README
@@ -109,7 +112,8 @@ def build(root: str | Path = ".") -> Path:
         ("Colour code", BOLD),
         ("Blue text = hardcoded input  |  Black = formula  |  Green = link from another sheet  |  Yellow fill = key assumption", BLACK),
         ("", BLACK),
-        ("Example: to test a 10% productivity lift, set Inputs!C15 to 10%. To test faster hiring, change Hiring!E (start month) or Inputs!C18:C21 (probabilities).", BLACK),
+        ("Example: to test a 10% productivity lift, set Inputs!C15 to 10%. To test faster hiring, change Hiring!E (start month) or Inputs!C19:C22 (probabilities).", BLACK),
+        ("7. Desk: bottom-up workload and headcount for the existing-client desk (Part C motion).", BLACK),
     ]
     for i, (t, f) in enumerate(txt, 1):
         c = ws.cell(row=i, column=1, value=t)
@@ -147,7 +151,7 @@ def build(root: str | Path = ".") -> Path:
     wi["A14"], wi["A14"].font = "Global levers", BOLD
     glob = [("Productivity uplift vs Apr-Oct", 0.0, PCT, True),
             ("Quota over-assignment (sum of quotas / number committed)", 1.15, '0.00"x"', True),
-            ("Commit to the board (INR Cr)", 335.0, CR, True)]
+            ("Commit to the board (INR Cr)", float(head["commit_cr"]), CR, True)]
     for i, (lab, v, fm, key) in enumerate(glob):
         r = 15 + i
         wi.cell(row=r, column=1, value=lab).font = BLACK
@@ -338,6 +342,65 @@ def build(root: str | Path = ".") -> Path:
     for j in range(2, 10):
         wsn.column_dimensions[get_column_letter(j)].width = 18
 
+
+    # ------------------------------------------------------------------ Desk (existing-client motion workload)
+    from .motion import economics as E
+    wd = wb.create_sheet("Desk")
+    wd["A1"], wd["A1"].font = "Existing-client desk: workload and headcount", TITLE
+    wd["A2"] = "Minutes and hours are assumptions (blue). Conversion and value inputs come from the Part C run. Timing is simplified here; the Python model in motion/economics.py schedules accounts week by week."
+    wd["A2"].font = Font(name=F, italic=True)
+    _hdr(wd, 4, ["Desk task per account", "Minutes"])
+    r0 = 5
+    for i, (task, mins) in enumerate(E.DESK_TASKS.items()):
+        wd.cell(row=r0 + i, column=1, value=task)
+        c = wd.cell(row=r0 + i, column=2, value=mins)
+        c.font = BLUE
+    rt = r0 + len(E.DESK_TASKS)
+    wd.cell(row=rt, column=1, value="Desk hours per account").font = BOLD
+    wd.cell(row=rt, column=2, value=f"=SUM(B{r0}:B{rt - 1})/60").number_format = "0.00"
+    p = rt + 2
+    inputs = [("Hours per week", E.HOURS_PER_WEEK, NUM), ("Leave, holidays, training", E.LEAVE_AND_TRAINING, PCT),
+              ("Internal meetings and admin", E.INTERNAL_OVERHEAD, PCT), ("Weeks of outreach (2 Nov - 26 Feb)", 17, INT),
+              ("Ramp weeks at 50%", E.RAMP_WEEKS_AT_HALF, INT), ("Desk FTE", 4, INT), ("Eligible CRQ clients", pc["clients_scored"], INT),
+              ("Reach rate", E.FUNNEL["base"]["reach"], PCT), ("Meeting rate of reached", E.FUNNEL["base"]["meeting"], PCT),
+              ("Opportunity rate of meetings", E.FUNNEL["base"]["opportunity"], PCT),
+              ("Average win rate (Part C, plays x channel lift)", pc["motion_base"]["avg_win_rate"], PCT),
+              ("Average lead-SKU value (INR lakh)", pc["motion_base"]["avg_booking_value_inr"] / 1e5, NUM),
+              ("Incrementality", E.FUNNEL["base"]["incremental"], PCT),
+              ("Share closing by 31 Mar (Part C, 4 FTE)", pc["motion_base"]["share_closing_by_31_mar"], PCT),
+              ("AE minutes per meeting (prep + meeting + follow-up)", E.AE_MIN_PER_MEETING, INT)]
+    _hdr(wd, p, ["Input", "Value"])
+    ref = {}
+    for i, (lab, v, fm) in enumerate(inputs):
+        r = p + 1 + i
+        wd.cell(row=r, column=1, value=lab)
+        c = wd.cell(row=r, column=2, value=float(v))
+        c.font, c.number_format = BLUE, fm
+        if lab in ("Desk FTE", "Reach rate", "Incrementality"):
+            c.fill = YEL
+        ref[lab] = f"$B${r}"
+    o = p + len(inputs) + 3
+    _hdr(wd, o, ["Output", "Value"])
+    outs = [("Productive hours per FTE per week", f"={ref['Hours per week']}*(1-{ref['Leave, holidays, training']})*(1-{ref['Internal meetings and admin']})", NUM),
+            ("Accounts one FTE can work per week", f"=B{o + 1}/$B${rt}", NUM),
+            ("Account capacity over the outreach window", f"={ref['Desk FTE']}*B{o + 2}*({ref['Weeks of outreach (2 Nov - 26 Feb)']}-{ref['Ramp weeks at 50%']}*0.5)", INT),
+            ("Accounts worked (capped by eligible clients)", f"=MIN(B{o + 3},{ref['Eligible CRQ clients']})", INT),
+            ("Desk hours used", f"=B{o + 4}*$B${rt}", INT),
+            ("Reached", f"=B{o + 4}*{ref['Reach rate']}", INT),
+            ("Meetings", f"=B{o + 6}*{ref['Meeting rate of reached']}", INT),
+            ("Opportunities", f"=B{o + 7}*{ref['Opportunity rate of meetings']}", INT),
+            ("Expected wins", f"=B{o + 8}*{ref['Average win rate (Part C, plays x channel lift)']}", INT),
+            ("Incremental bookings closing by 31 Mar (INR Cr)", f"=B{o + 9}*{ref['Average lead-SKU value (INR lakh)']}/100*{ref['Incrementality']}*{ref['Share closing by 31 Mar (Part C, 4 FTE)']}", CR),
+            ("FTE needed to work every eligible client in the window", f"={ref['Eligible CRQ clients']}/(B{o + 2}*({ref['Weeks of outreach (2 Nov - 26 Feb)']}-{ref['Ramp weeks at 50%']}*0.5))", '0.0'),
+            ("AE hours spent in meetings (spread across account owners)", f"=B{o + 7}*{ref['AE minutes per meeting (prep + meeting + follow-up)']}/60", INT),
+            ("Bookings per desk FTE (INR Cr)", f"=B{o + 10}/{ref['Desk FTE']}", CR)]
+    for i, (lab, fml, fm) in enumerate(outs):
+        wd.cell(row=o + 1 + i, column=1, value=lab)
+        c = wd.cell(row=o + 1 + i, column=2, value=fml)
+        c.number_format = fm
+    wd.cell(row=o + len(outs) + 2, column=1, value="Read: once every eligible client is covered, more desk FTE only moves first touches earlier; bookings rise a little through timing, not volume (Part C desk_fte_scenarios.csv).").font = Font(name=F, italic=True)
+    wd.column_dimensions["A"].width = 62
+    wd.column_dimensions["B"].width = 14
     for s in wb.worksheets:
         for row_ in s.iter_rows():
             for c in row_:

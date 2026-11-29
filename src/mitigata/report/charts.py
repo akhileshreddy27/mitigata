@@ -79,7 +79,7 @@ def cumulative(actual: pd.Series, fc: dict[str, pd.Series], plan: pd.Series, w=7
     xb = x[na - 1:]
     ax.fill_between(xb, fc["low"].values, fc["high"].values, color=LIGHT_BLUE, linewidth=0)
     ax.plot(xb, base.values, color=BLUE, linewidth=2.2, linestyle=(0, (5, 2)))
-    ax.text(x[-1] + 0.15, base.iloc[-1], f"Forecast {base.iloc[-1]:.0f}", va="center", fontsize=9, color=BLUE, fontweight="bold")
+    ax.text(x[-1] + 0.15, base.iloc[-1], f"Forecast {base.iloc[-1]:.1f}", va="center", fontsize=9, color=BLUE, fontweight="bold")
     ax.text(x[-1] + 0.15, fc["low"].iloc[-1] - 6, f"range {fc['low'].iloc[-1]:.0f}-{fc['high'].iloc[-1]:.0f}", va="center", fontsize=8.5, color=INK2)
     ax.text(x[na - 1], end + 12, f"Booked {end:.0f}", ha="right", fontsize=9, color=INK)
     ax.set_xticks(x)

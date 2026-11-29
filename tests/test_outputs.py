@@ -43,7 +43,11 @@ def test_forecast_ordering_and_blocks():
 
 def test_part_c_list_and_assets():
     t = pd.read_csv(C / "target_list.csv")
-    assert len(t) >= 50 and t["rank"].is_monotonic_increasing
+    assert len(t) >= 50 and t["queue_position"].is_monotonic_increasing
+    tr = t[~t["holdout"]]
+    assert tr["rank"].is_monotonic_increasing            # treatment accounts are worked in rank order
+    assert t["holdout"].mean() < 0.2                      # holdout is a minority, deferred to the end
+    assert t.loc[t["holdout"], "queue_position"].min() > tr["queue_position"].max()
     assert t[["lead_sku", "trigger_signal", "owner_name"]].notna().all().all()
     a = pd.read_csv(C / "outreach_assets.csv")
     assert len(a) == 20
@@ -62,3 +66,24 @@ def test_headline_consistency():
     h = json.loads((A / "headline.json").read_text())
     assert h["pipeline_live_cr"] < h["pipeline_clean_cr"] < h["pipeline_crm_report_cr"] + 50
     assert h["win_rate_clean"] < h["win_rate_crm"]
+
+
+def test_forecast_plan_stretch_reconciliation_adds_up():
+    rec = pd.read_csv(A / "reconciliation_forecast_plan_stretch.csv")
+    v = rec.set_index("line")["inr_cr"]
+    base = v["= Base forecast (existing business, no plan)"]
+    assert abs(v.iloc[0] + v.iloc[1] + v.iloc[2] - base) < 1e-6
+    motions = rec.loc[rec["type"] == "Expected incremental", "inr_cr"].sum()
+    plan = pd.read_csv(B / "plan_on_a_page.csv")
+    assert abs(motions - plan["base_cr"].sum()) < 1e-6
+    assert abs(base + motions - v["= Plan-adjusted forecast"]) < 1e-6
+    assert abs(v["= Plan-adjusted forecast"] + rec.loc[rec["type"] == "Stretch assumption", "inr_cr"].sum() - v["= Stretch"]) < 1e-6
+    h = json.loads((A / "headline.json").read_text())
+    assert abs(h["forecast_cr"]["base"] - round(base, 1)) < 0.051
+    assert h["commit_cr"] <= h["forecast_cr"]["base"]
+
+
+def test_capacity_and_pipeline_views_are_distinct_and_ordered():
+    h = json.loads((A / "headline.json").read_text())
+    c = h["capacity_views"]
+    assert c["landing_capacity_flat_cr"] < c["landing_capacity_trend_cr"] < c["landing_pipeline_cr"]

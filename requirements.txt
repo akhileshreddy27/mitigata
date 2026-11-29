@@ -1,8 +1,9 @@
-pandas>=2.2
-numpy>=1.26
-openpyxl>=3.1
-scikit-learn>=1.4
-matplotlib>=3.8
-pytest>=8
-# optional, only for --llm
-# anthropic
+# Tested with Python 3.12 on Windows 11. Exact versions pinned for reproducibility.
+numpy==2.5.5
+pandas==3.1.1
+openpyxl==3.1.5
+scikit-learn==1.9.1
+matplotlib==3.11.2
+# optional
+# pytest==8.*          (tests also run without it: python tests/run_tests.py)
+# anthropic            (only for --llm)

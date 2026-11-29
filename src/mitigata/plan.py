@@ -58,20 +58,59 @@ def linkedin_speed_to_lead(leads: pd.DataFrame, deals: pd.DataFrame) -> tuple[pd
             share = float(((create + pd.to_timedelta(cyc, unit="D")) <= C.FY_END).mean())
             tot += extra_deals * win * val * share
         rows.append({"scenario": scen, "causal_share_of_gap": causal, "fy27_incremental_inr": tot})
-    facts = {"genuine_leads_per_month": per_month, "current_conversion": c0, "sla_conversion": c1,
+    months_live = 4.5   # 16 Nov - 31 Mar
+    extra = per_month * months_live * (c1 - c0)
+    funnel = pd.DataFrame([
+        {"stage": "Genuine LinkedIn leads, 16 Nov - 31 Mar", "base": per_month * months_live, "basis": f"{per_month:.0f} a month (FY27 average, junk removed)"},
+        {"stage": "Converted to a deal today (no SLA)", "base": per_month * months_live * c0, "basis": f"{c0:.1%} today's response-time mix"},
+        {"stage": "Converted with the 60-minute SLA", "base": per_month * months_live * c1, "basis": f"{c1:.1%} (30% answered in 15 min, 70% in 15-60 min)"},
+        {"stage": "Extra deals, all of the gap", "base": extra, "basis": "difference"},
+        {"stage": "Extra deals credited to speed (base: half)", "base": extra * 0.5, "basis": "the other half may be lead quality"},
+        {"stage": "Extra wins", "base": extra * 0.5 * win, "basis": f"{win:.1%} lead-deal win rate"},
+        {"stage": "Extra bookings, eventual (INR Cr)", "base": extra * 0.5 * win * val / C.CR, "basis": f"INR {val / 1e5:.2f} lakh median won lead deal"},
+        {"stage": "Extra bookings closing by 31 Mar (INR Cr)", "base": float(pd.DataFrame(rows).set_index("scenario").at["base", "fy27_incremental_inr"]) / C.CR,
+         "basis": f"{np.median(cyc):.0f}-day median cycle"},
+    ])
+    facts = {"funnel": funnel, "genuine_leads_per_month": per_month, "current_conversion": c0, "sla_conversion": c1,
              "lead_deal_win_rate": win, "lead_deal_median_won_inr": val, "lead_deal_median_cycle_days": float(np.median(cyc))}
     return pd.DataFrame(rows), facts
 
 
 # ============================================================================ M4 Enterprise late-stage deal desk
-def enterprise_deal_desk(scored_open: pd.DataFrame, top_n: int = 40) -> tuple[pd.DataFrame, pd.DataFrame]:
+def enterprise_deal_desk(scored_open: pd.DataFrame, rb: float, top_n: int = 40) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Top-40 Enterprise Procurement / Negotiation deals.  The uplift is applied in
+    the model's probability space and then calibrated with the same block-B
+    back-test ratio the forecast uses, so it cannot double count the forecast."""
     e = scored_open[(scored_open["pod"] == "Enterprise Pod") & scored_open["stage"].isin(["Procurement", "Negotiation"]) & ~scored_open["is_stale"]]
     e = e.sort_values("amount_inr", ascending=False).head(top_n)
     rows = []
     for scen, uplift in [("low", 0.02), ("base", 0.05), ("high", 0.08)]:
         rows.append({"scenario": scen, "win_prob_uplift_pts": uplift * 100,
-                     "fy27_incremental_inr": float((e["amount_inr"] * uplift * e["p_close_by_mar"]).sum())})
-    return pd.DataFrame(rows), e
+                     "fy27_incremental_inr": float((e["amount_inr"] * uplift * e["p_close_by_mar"]).sum() * rb)})
+    funnel = pd.DataFrame([
+        {"stage": "Deals in the desk (Enterprise, Procurement / Negotiation, live, top 40 by value)", "base": len(e), "basis": "scored_open_deals.csv"},
+        {"stage": "Open value (INR Cr)", "base": e["amount_inr"].sum() / C.CR, "basis": "line-item value"},
+        {"stage": "Expected wins already in the forecast", "base": float((e["p_win"] * e["p_close_by_mar"]).sum() * rb), "basis": f"model x {rb:.3f} calibration"},
+        {"stage": "Bookings already in the forecast (INR Cr)", "base": float((e["expected_fy27_inr"]).sum() * rb / C.CR), "basis": "block B, calibrated"},
+        {"stage": "Extra expected wins from +5 pts", "base": float((0.05 * e["p_close_by_mar"]).sum() * rb), "basis": "uplift x timing x calibration"},
+        {"stage": "Extra bookings by 31 Mar (INR Cr)", "base": rows[1]["fy27_incremental_inr"] / C.CR, "basis": "M3 base"},
+    ])
+    return pd.DataFrame(rows), e, funnel
+
+
+def outbound_refocus_table(d: pd.DataFrame, campaigns: pd.DataFrame) -> pd.DataFrame:
+    """Outbound calling campaigns: what each list returns per closed deal and per rupee."""
+    D = d[~d["is_excluded"]]
+    c = D[(D["channel"] == "Outbound Calling") & (D["is_won"] | D["is_lost"])]
+    t = c.groupby("campaign_id").agg(closed_deals=("deal_id", "size"), win_rate=("is_won", "mean"),
+                                     won_inr=("amount_inr", lambda s: s[c.loc[s.index, "is_won"]].sum()))
+    cm = campaigns.set_index("campaign_id")
+    t = t[t.index.isin(cm[cm["campaign_type"] == "Outbound Calling"].index)]
+    t.insert(0, "campaign", cm.loc[t.index, "campaign_name"])
+    t["spend_inr"] = cm.loc[t.index, "spend_inr"]
+    t["won_per_rupee"] = t["won_inr"] / t["spend_inr"]
+    t["plan"] = ["Keep: regulated BFSI list" if "BFSI" in n else "Keep: SaaS compliance list" if "SaaS" in n else "Halve; hours move to the existing-client desk" for n in t["campaign"]]
+    return t.reset_index()
 
 
 # ============================================================================ new-logo target lists

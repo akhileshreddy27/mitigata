@@ -60,7 +60,86 @@ def _parse_mixed_date(v):
 
 
 def load_raw(path: str | Path) -> dict[str, pd.DataFrame]:
-    return pd.read_excel(path, sheet_name=None)
+    path = Path(path)
+    if not path.exists():
+        raise FileNotFoundError(f"Input workbook not found: {path}")
+    raw = pd.read_excel(path, sheet_name=None)
+    validate_schema(raw)
+    return raw
+
+def classify_amounts(amount: pd.Series, li_value: pd.Series) -> tuple[pd.Series, pd.Series]:
+    """Compare the typed deal amount with the line-item truth and name the entry error.
+    Returns (fix label, clean value in deal currency).  Pure function: unit-tested."""
+    r = amount / li_value
+    has_li = li_value.notna() & (li_value > 0)
+    fix = pd.Series("ok", index=amount.index, dtype="object")
+    fix[amount.isna()] = "amount_blank"
+    cond = has_li & amount.notna()
+    fix[cond & ((r - 1).abs() > C.AMOUNT_TOLERANCE)] = "mismatch_other"
+    fix[cond & ((r - (1 + C.GST_RATE)).abs() < 0.005)] = "gst_included"
+    fix[cond & ((r * C.LAKH - 1).abs() < 0.01)] = "entered_in_lakhs"
+    fix[cond & ((r / 100 - 1).abs() < 0.01)] = "extra_two_zeros"
+    fix[cond & amount.isin(C.PLACEHOLDER_AMOUNTS) & ((r - 1).abs() > C.AMOUNT_TOLERANCE)] = "placeholder"
+    fix[~has_li & amount.notna()] = "no_line_items"
+    fix[~has_li & amount.isin(C.PLACEHOLDER_AMOUNTS)] = "placeholder_no_lines"
+    fix[~has_li & amount.isna()] = "no_value"
+    clean = pd.Series(np.where(has_li, li_value, amount), index=amount.index, dtype="float64")
+    clean[fix.isin(["placeholder_no_lines", "no_value"])] = np.nan
+    return fix, clean
+
+
+# ============================================================================ schema
+REQUIRED_COLUMNS = {
+    "Accounts": ["account_id", "account_name", "industry", "segment", "employee_band", "country", "city", "created_date", "domain"],
+    "Deals": ["deal_id", "account_id", "owner_rep_id", "pod", "deal_type", "lead_source", "campaign_id", "primary_sku_code", "pillar",
+              "create_date", "stage", "stage_entered_date", "stage_probability", "forecast_category", "close_date",
+              "close_date_push_count", "currency", "amount", "discount_pct", "lost_reason", "competitor"],
+    "Line Items": ["deal_id", "sku_code", "list_amount", "discount_pct", "net_amount", "currency"],
+    "Stage History": ["deal_id", "stage", "entered_date", "exited_date"],
+    "Activities": ["deal_id", "activity_date", "outcome"],
+    "Invoices": ["invoice_id", "deal_id", "invoice_date", "due_date", "currency", "amount_ex_tax", "status", "paid_date"],
+    "Targets": ["rep_id", "pod", "month", "quota_inr", "ramp_pct"],
+    "Leads": ["lead_id", "created_at", "company_name_raw", "job_title_raw", "email", "country_raw", "message",
+              "assigned_sdr_id", "first_response_minutes", "lead_status", "converted_deal_id"],
+    "CRQ Questionnaire": ["account_id", "submitted_date", "annual_revenue_inr_cr", "last_vapt_date", "cyber_insurance_in_place",
+                          "cyber_sum_insured_inr_cr", "estimated_annual_loss_inr_cr", "regulators", "policy_renewal_month"],
+    "Contacts": ["contact_id", "account_id", "first_name", "last_name", "job_title"],
+    "Call Notes": ["note_id", "deal_id", "note_date", "note_text"],
+    "Reps": ["rep_id", "rep_name", "role", "pod", "status", "exit_date"],
+    "Products": ["sku_code", "product_name", "pillar"], "Campaigns": ["campaign_id", "campaign_name", "campaign_type", "spend_inr"],
+    "Annual Plan": ["fiscal_year", "quarter", "pod", "bookings_target_inr", "planned_ae_headcount"],
+    "Finance Bookings": ["month", "fiscal_year", "pod", "motion", "booked_deals", "bookings_inr"],
+    "Pipeline Snapshots": ["snapshot_date", "pod", "stage", "open_deals", "open_value_inr"],
+    "Forecast Snapshots": ["snapshot_date", "rep_id", "pod", "commit_inr", "best_case_inr"],
+    "Hiring Plan": ["req_id", "pod", "status", "planned_start_month"], "FX Rates": ["currency", "inr_per_unit"],
+    "Deal Contacts": ["deal_id", "contact_id"], "Fiscal Calendar": ["month"],
+}
+
+
+class SchemaError(ValueError):
+    pass
+
+
+def validate_schema(raw: dict[str, pd.DataFrame]) -> None:
+    problems = []
+    for sheet, cols in REQUIRED_COLUMNS.items():
+        if sheet not in raw:
+            problems.append(f"missing tab '{sheet}'")
+            continue
+        miss = [c for c in cols if c not in raw[sheet].columns]
+        if miss:
+            problems.append(f"tab '{sheet}' is missing columns {miss}")
+        if raw[sheet].empty:
+            problems.append(f"tab '{sheet}' is empty")
+    if not problems:
+        fx = set(raw["FX Rates"]["currency"])
+        for sheet in ["Deals", "Line Items", "Invoices"]:
+            unknown = set(raw[sheet]["currency"].dropna()) - fx
+            if unknown:
+                problems.append(f"tab '{sheet}' uses currencies with no FX rate: {sorted(unknown)}")
+    if problems:
+        raise SchemaError("Input workbook failed validation:" + "".join(chr(10) + "  - " + p for p in problems))
+
 
 
 # ============================================================================ accounts
@@ -146,24 +225,9 @@ def clean_deals(raw, accounts, account_map, li, fx: dict, log: DQLog):
     d = d.merge(agg, left_on="deal_id", right_index=True, how="left")
     d["fx"] = d["currency"].map(fx)
     d["amount_crm_inr"] = d["amount"] * d["fx"]           # what the CRM shows (it converts FX correctly)
-    r = d["amount"] / d["li_value"]
-    has_li = d["li_value"].notna() & (d["li_value"] > 0)
-    fix = pd.Series("ok", index=d.index, dtype="object")
-    fix[d["amount"].isna()] = "amount_blank"
-    cond = has_li & d["amount"].notna()
-    fix[cond & ((r - 1).abs() > C.AMOUNT_TOLERANCE)] = "mismatch_other"
-    fix[cond & ((r - (1 + C.GST_RATE)).abs() < 0.005)] = "gst_included"
-    fix[cond & ((r * C.LAKH - 1).abs() < 0.01)] = "entered_in_lakhs"
-    fix[cond & ((r / 100 - 1).abs() < 0.01)] = "extra_two_zeros"
-    fix[cond & d["amount"].isin(C.PLACEHOLDER_AMOUNTS) & ((r - 1).abs() > C.AMOUNT_TOLERANCE)] = "placeholder"
-    fix[~has_li & d["amount"].notna()] = "no_line_items"
-    fix[~has_li & d["amount"].isin(C.PLACEHOLDER_AMOUNTS)] = "placeholder_no_lines"
-    fix[~has_li & d["amount"].isna()] = "no_value"
-    d["amount_fix"] = fix
-    d["amount_clean"] = np.where(has_li, d["li_value"], d["amount"])
-    d.loc[d["amount_fix"].isin(["placeholder_no_lines", "no_value"]), "amount_clean"] = np.nan
+    d["amount_fix"], d["amount_clean"] = classify_amounts(d["amount"], d["li_value"])
     d["amount_inr"] = d["amount_clean"] * d["fx"]
-    d["amount_verified"] = has_li
+    d["amount_verified"] = d["li_value"].notna() & (d["li_value"] > 0)
     for k, desc in [("gst_included", "Deal amount includes 18% GST (amount = 1.18 x line items)"),
                     ("entered_in_lakhs", "Deal amount typed in lakhs (e.g. 3.85 for 3,85,000)"),
                     ("extra_two_zeros", "Deal amount has two extra zeros (100x line items)"),

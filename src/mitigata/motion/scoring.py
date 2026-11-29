@@ -12,7 +12,13 @@ Two parts, both explainable and both validated on history:
    value each one at (measured play win rate) x (median won value of the lead
    SKU in the client's segment) and lead with the best.
 
-priority = propensity (relative to the average client) x value of the lead play
+priority = account score (relative to the average client) x value of the lead play
+
+Which account score is used is set by RANKING_METHOD.  The default is the
+rule-based points score: validation.py shows the logistic model's out-of-time
+AUC falls from 0.63 to about 0.57 when it is re-trained strictly on outcomes
+observed before the scoring date, which is the rule's AUC too, and the rule's
+top-ranked clients book more per account.  The model stays as a challenger.
 """
 from __future__ import annotations
 
@@ -29,6 +35,13 @@ TRAIN_UNTIL = pd.Timestamp("2026-02-28")
 LABEL_DAYS = 180
 VALIDATED_MIN_DEALS = 30   # a play needs this much history before it can be the lead pitch
 URGENCY_BOOST = 0.25       # cyber policy renewing within 4 months moves the account up the queue
+RANKING_METHOD = "rules"   # "rules" (default, see module docstring) or "model"
+
+
+def rule_points(df: pd.DataFrame) -> pd.Series:
+    """Account score a pod manager can apply by hand (0-7 points)."""
+    return (2 * (df["pillars"] >= 2) + (df["ir_retainer_in_place"] == "Yes") + (df["cyber_insurance_in_place"] == "Yes")
+            + (df["segment"] == "Enterprise") + (df["tenure_days"] > 180) + (df["crq_risk_score"] >= 60)).astype(float)
 
 FEATURES = {
     "seg_mid_market": "Segment is Mid-Market",
@@ -142,7 +155,11 @@ def score_clients(deals, crq, accounts, line_items, reps, contacts, products, mo
     s = client_state(asof, deals, crq, accounts)
     X = _features(s)
     s["propensity"] = model.predict_proba(X)[:, 1]
-    s["propensity_rel"] = s["propensity"] / s["propensity"].mean()
+    s["rule_points"] = rule_points(s)
+    if RANKING_METHOD == "rules":
+        s["propensity_rel"] = (s["rule_points"] + 1) / (s["rule_points"] + 1).mean()
+    else:
+        s["propensity_rel"] = s["propensity"] / s["propensity"].mean()
 
     D = deals[~deals["is_excluded"]]
     wins = D[D["is_won"]]
@@ -219,7 +236,7 @@ def score_clients(deals, crq, accounts, line_items, reps, contacts, products, mo
             "account_id": a, "account_name": r["account_name"], "segment": r["segment"], "industry": r["industry"],
             "region": r["region"], "crq_submitted": r["submitted_date"].date(), "crq_risk_score": r["crq_risk_score"],
             "modelled_annual_loss_cr": r["estimated_annual_loss_inr_cr"], "top_concern": r["top_concern"],
-            "propensity": r["propensity"], "propensity_rel": r["propensity_rel"],
+            "rule_points": r["rule_points"], "model_propensity": r["propensity"], "account_score_rel": r["propensity_rel"],
             "lead_play": lead["play"], "lead_play_label": P.PLAYS[lead["play"]][0], "trigger_signal": lead["evidence"],
             "why_now": trig.get("policy_renewal", ""),
             "lead_sku": lead["sku"], "lead_sku_name": sku_name.get(lead["sku"], lead["sku"]),
