@@ -8,7 +8,7 @@ Each entry says what changed, why, and whether a headline number moved. All figu
 |---|---|---|---|
 | Base forecast | INR 334.5 Cr | INR 334.5 Cr | No |
 | Low / high scenario | 307.8 / 350.5 | 307.8 / 350.5 | No (now labelled a scenario range, not a confidence interval) |
-| **Commit to the board** | **INR 335 Cr** | **INR 315 Cr** | **Yes** |
+| **Commit to the board** | **INR 335 Cr** | **INR 315 Cr** (313.3 capacity-with-trend + 3.6 plan low case = 316.8, rounded down) | **Yes** |
 | Stretch | INR 350 Cr | INR 350 Cr | No (now reconciled line by line) |
 | M1 existing-client motion | INR 7.9 Cr | INR 8.1 Cr | Yes |
 | M2 LinkedIn speed-to-lead | INR 1.4 Cr | INR 1.4 Cr | No |
@@ -75,6 +75,18 @@ Each entry says what changed, why, and whether a headline number moved. All figu
 14. **Workbook.** New Desk tab (editable workload, FTE, funnel). The commit input is now written from the pipeline (INR 315 Cr) rather than typed.
 15. **Status labels.** The LLM tone rewrite is labelled "implemented, not executed"; LLM note extraction and CRM write-back are "proposed". The cost table states estimates, list prices, per-account and monthly cost.
 16. **Wording.** Slide titles are now conclusions. "10 SDRs" became "4". The cumulative chart shows the forecast to one decimal (334.5) so it cannot be confused with the old commit.
+
+## Final-review edits
+
+17. **Slide 1** now shows the full hierarchy as a ladder: low case 307.8, commit 315, forecast 334.5, plan 345.4, stretch 350, board target 398. Each rung carries one-line meaning; the commit rung shows its arithmetic (313.3 + 3.6 = 316.8, rounded down to 315). Slide 11 shows the same calculation.
+18. **Holdout statistics re-verified and corrected.**
+    - The minimum detectable effect formula ((1.96 + 0.84) x SE with SE = sqrt(p(1-p)(1/nt + 1/nc)); 692 treated, 138 holdout) was right: 12.4 points for "any new deal".
+    - The *expected* lift was overstated. It said about 23 points, which ignored that about 34% of clients open a deal anyway. The corrected expectation is 23.1% x (1 - 33.9%) = 15.3 points (power 93%).
+    - Added a primary metric with a lower background rate: a deal opened in the lead SKU's pillar within 84 days (holdout rate 10.8%). Its minimum detectable lift is 8.1 points against 20.6 expected, giving near-full power.
+    - Won deals are at the edge (80% power). The scale threshold now uses the primary metric's minimum detectable lift (8 points). No headline number changed.
+19. **The 25% incrementality haircut** is now called a judgment everywhere it appears, with the data bracket (2-47% overlap) beside it and a note that the holdout will replace it with a measured value.
+20. **M4** is labelled "Assumed incremental (judgment)" in the reconciliation and "Low: assumed contribution" on the plan page, and the note says there is no dial-level history.
+21. **GitHub reproducibility re-verified.** The pushed repository was cloned from GitHub, not from the local copy, into an empty folder and run in a fresh virtual environment with the pinned requirements. It produced identical headline numbers and all tests passed.
 
 ## Checked and unchanged
 

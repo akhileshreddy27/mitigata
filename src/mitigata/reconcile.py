@@ -102,7 +102,8 @@ def plan_reconciliation(fc: dict, plan: pd.DataFrame, fin: pd.DataFrame, stretch
             ("= Base forecast (existing business, no plan)", base, "Forecast")]
     for r in plan.itertuples():
         if abs(r.base_cr) > 1e-9:
-            rows.append(("+ " + r.motion.split(":")[0] + ": " + r.motion.split(":")[1].strip() if ":" in r.motion else "+ " + r.motion, r.base_cr, "Expected incremental"))
+            kind = "Assumed incremental (judgment)" if r.motion.startswith("M4") else "Expected incremental"
+            rows.append(("+ " + r.motion.split(":")[0] + ": " + r.motion.split(":")[1].strip() if ":" in r.motion else "+ " + r.motion, r.base_cr, kind))
     mot = plan["base_cr"].sum()
     rows.append(("= Plan-adjusted forecast", base + mot, "Forecast + plan"))
     gap = stretch_cr - (base + mot)

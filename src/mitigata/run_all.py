@@ -115,14 +115,14 @@ def run(raw: str, root: str = ".", use_llm: bool = False) -> dict:
          "owner": "Founder + Enterprise pod manager", "confidence": "Medium-low",
          **{f"{s}_cr": float(m4.loc[m4["scenario"] == s, "fy27_incremental_inr"].iloc[0]) / C.CR for s in ["low", "base", "high"]}},
         {"motion": "M4 Outbound calling refocus: regulated BFSI / SaaS lists; halve Manufacturing and GCC-US", "channel": "Outbound calling",
-         "owner": "SDR team lead", "confidence": "Low", "low_cr": -0.5, "base_cr": 0.5, "high_cr": 1.5},
+         "owner": "SDR team lead", "confidence": "Low: assumed contribution", "low_cr": -0.5, "base_cr": 0.5, "high_cr": 1.5},
         {"motion": "Protect: reassign 260 orphaned open deals within 10 days", "channel": "Hygiene",
          "owner": "Pod managers", "confidence": "High (protects base)", "low_cr": 0.0, "base_cr": 0.0, "high_cr": 0.0},
     ])
     motions["note"] = ["Part C: 4-person desk, all 1,528 CRQ clients by 26 Feb, 20% wait-list holdout, 25% incrementality haircut",
                        f"{m2f['genuine_leads_per_month']:.0f} genuine leads/mo; conversion {m2f['current_conversion']:.0%} -> {m2f['sla_conversion']:.0%}; half the gap treated as causal",
                        "+2 / +5 / +8 pt win probability on the top 40 deals by value, calibrated like the forecast",
-                       "Cut cells win 10-11%; refocused cells win 18-20%; capacity freed for M1",
+                       "ASSUMED (judgment, no dial-level history): cut cells win 10-11%, kept cells 18-20%; frees SDR hours for M1",
                        f"INR {orphan['deal_id'].map(sc['expected_fy27_inr']).sum() / C.CR:.1f} Cr of the base forecast sits on deals with no active owner"]
     _w(motions, pb / "plan_on_a_page.csv")
 
@@ -138,7 +138,8 @@ def run(raw: str, root: str = ".", use_llm: bool = False) -> dict:
     _w(prod_hist, pa / "capacity_productivity_history.csv")
     ov = RC.overlap_checks(d, data["line_items"], ec, data["products"])
     _w(ov, pb / "overlap_checks_existing_client_motion.csv")
-    commit_cr = 5 * math.floor((cap_info["landing_capacity_trend_cr"] + motions["low_cr"].sum()) / 5)
+    commit_unrounded = cap_info["landing_capacity_trend_cr"] + motions["low_cr"].sum()
+    commit_cr = 5 * math.floor(commit_unrounded / 5)
 
     head = {
         "board_target_cr": C.BOARD_TARGET_INR / C.CR,
@@ -154,7 +155,7 @@ def run(raw: str, root: str = ".", use_llm: bool = False) -> dict:
         "plan_adjusted_cr": float(rec.loc[rec["line"] == "= Plan-adjusted forecast", "inr_cr"].iloc[0]),
         "stretch": {k: (float(v) if not isinstance(v, int) else v) for k, v in rec_info.items()},
         "capacity_views": {k: float(v) for k, v in cap_info.items() if not isinstance(v, str)} | {"best_month": cap_info["best_month"]},
-        "commit_cr": commit_cr, "stretch_cr": 350.0,
+        "commit_cr": commit_cr, "commit_unrounded_cr": float(commit_unrounded), "stretch_cr": 350.0,
         "commit_rule": "capacity view with the 13-month productivity trend + plan motions at their low case, rounded down to the nearest 5",
         "win_rate_crm": float(wr.loc["Total", "crm_win_rate"]), "win_rate_clean": float(wr.loc["Total", "win_rate_count"]),
         "cycle_median_days": float(cyc.loc["Total", "median_days"]),

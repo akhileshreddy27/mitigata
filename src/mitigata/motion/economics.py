@@ -125,25 +125,36 @@ def workload_table() -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def holdout_design(n_eligible: int, holdout_share: float, base_rates: dict) -> pd.DataFrame:
-    """Minimum detectable effect (two-proportion, alpha 0.05 two-sided, power 0.8)."""
-    nt = int(round(n_eligible * (1 - holdout_share)))
-    nc = n_eligible - nt
+def _norm_cdf(x: float) -> float:
+    return 0.5 * (1 + math.erf(x / math.sqrt(2)))
+
+
+def holdout_design(nt: int, nc: int, metrics: list[dict]) -> pd.DataFrame:
+    """Two-proportion test, alpha 0.05 two-sided.  MDE at 80% power = (1.96 + 0.84) x SE,
+    SE = sqrt(p(1-p)(1/nt + 1/nc)) with p the holdout (business-as-usual) rate.
+    Power for the expected lift = Phi(lift / SE - 1.96)."""
     rows = []
-    for metric, p in base_rates.items():
+    for m in metrics:
+        p = m["baseline"]
         se = math.sqrt(p * (1 - p) * (1 / nt + 1 / nc))
-        rows.append({"metric": metric, "holdout_baseline_rate": p, "treatment_accounts": nt, "holdout_accounts": nc,
-                     "minimum_detectable_lift_pts": 2.8 * se * 100})
+        lift = m["expected_lift"]
+        rows.append({"metric": m["metric"], "role": m["role"], "holdout_baseline_rate": p, "treatment_accounts": nt, "holdout_accounts": nc,
+                     "standard_error_pts": se * 100, "minimum_detectable_lift_pts": 2.8 * se * 100,
+                     "expected_lift_pts": lift * 100, "power_for_expected_lift": _norm_cdf(lift / se - 1.96),
+                     "how_expected_lift_is_derived": m["derivation"]})
     return pd.DataFrame(rows)
 
 
-def holdout_baselines(deals: pd.DataFrame, horizon_days: int = 120) -> dict:
+def holdout_baselines(deals: pd.DataFrame, pillar_mix: pd.Series, horizon_days: int = 84) -> dict:
+    """Business-as-usual rates for clients over `horizon_days`, averaged over three historical dates.
+    pillar_mix: share of holdout-eligible accounts by lead-SKU pillar (weights the pillar baseline)."""
     D = deals[~deals["is_excluded"]]
-    out = {"opp": [], "won": []}
+    any_, won_, pil_ = [], [], []
     for T in pd.to_datetime(["2026-02-28", "2026-04-30", "2026-06-30"]):
         cl = D[D["is_won"] & (D["booking_date"] <= T)]["account_id"].unique()
-        f = D[(D["create_date"] > T) & (D["create_date"] <= T + pd.Timedelta(days=horizon_days))]
-        out["opp"].append(np.isin(cl, f["account_id"]).mean())
-        out["won"].append(np.isin(cl, f[f["is_won"]]["account_id"]).mean())
-    return {f"Client opened any new deal within {horizon_days} days": float(np.mean(out["opp"])),
-            f"Client opened a deal within {horizon_days} days that was won": float(np.mean(out["won"]))}
+        f = D[(D["create_date"] > T) & (D["create_date"] <= T + pd.Timedelta(days=horizon_days)) & D["account_id"].isin(cl)]
+        any_.append(np.isin(cl, f["account_id"]).mean())
+        won_.append(np.isin(cl, f[f["is_won"]]["account_id"]).mean())
+        by_p = f.groupby("pillar")["account_id"].nunique() / len(cl)
+        pil_.append(float(sum(w * by_p.get(pl, 0.0) for pl, w in pillar_mix.items())))
+    return {"any": float(np.mean(any_)), "won": float(np.mean(won_)), "pillar": float(np.mean(pil_))}

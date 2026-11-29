@@ -73,7 +73,7 @@ def test_forecast_plan_stretch_reconciliation_adds_up():
     v = rec.set_index("line")["inr_cr"]
     base = v["= Base forecast (existing business, no plan)"]
     assert abs(v.iloc[0] + v.iloc[1] + v.iloc[2] - base) < 1e-6
-    motions = rec.loc[rec["type"] == "Expected incremental", "inr_cr"].sum()
+    motions = rec.loc[rec["type"].str.contains("incremental"), "inr_cr"].sum()
     plan = pd.read_csv(B / "plan_on_a_page.csv")
     assert abs(motions - plan["base_cr"].sum()) < 1e-6
     assert abs(base + motions - v["= Plan-adjusted forecast"]) < 1e-6

@@ -51,6 +51,14 @@ tr.tot td { font-weight: bold; border-top: 2px solid #1f4e46; }
 .title-slide .src { color: #a9c4bd; border-color: rgba(255,255,255,.2); }
 svg { max-width: 100%; height: auto; }
 .chart { text-align: left; }
+.ladder { display: flex; gap: 0; margin-top: 16px; border-radius: 8px; overflow: hidden; border: 1px solid rgba(255,255,255,.3); }
+.rung { flex: 1; padding: 9px 10px; background: rgba(255,255,255,.06); border-right: 1px solid rgba(255,255,255,.25); }
+.rung:last-child { border-right: none; }
+.rung .k { font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; color: #a8e0cf; }
+.rung .v { font-size: 22px; font-weight: bold; color: #fff; }
+.rung .d { font-size: 10.5px; color: #d6e6e1; line-height: 1.3; }
+.rung.hi { background: #f3c64a; }
+.rung.hi .k, .rung.hi .v, .rung.hi .d { color: #0f2e28; }
 """
 
 
@@ -102,7 +110,7 @@ def build(root: str | Path = ".") -> Path:
 
     # ---------------------------------------------------------------- 1 title / answer
     body = f"""
-    <div class=row style="margin-top:18px">
+    <div class=row style="margin-top:6px">
       <div class="col card"><h3>Where FY27 lands</h3><div class=big>INR {cr(base)} Cr <small>base</small></div>
         <p>Range INR {cr(low)}-{cr(high)} Cr, against the INR {tgt:.0f} Cr board target ({base / tgt:.0%}). INR {cr(booked)} Cr is booked to 31 Oct.</p></div>
       <div class="col card"><h3>Why the CRM could not say</h3><div class=big>{H['pipeline_crm_report_cr'] / H['pipeline_live_cr']:.1f}x <small>pipeline overstatement</small></div>
@@ -110,7 +118,15 @@ def build(root: str | Path = ".") -> Path:
       <div class="col card"><h3>What we commit and change</h3><div class=big>INR {H['commit_cr']:.0f} / 350 Cr <small>commit / stretch</small></div>
         <p>The forecast needs record productivity, so we commit below it (slide 11). Four motions led by existing clients add INR {cr(mot['base'])} Cr (range {cr(mot['low'])}-{cr(mot['high'])}). INR {tgt:.0f} Cr is not reachable this year; we ask to re-base and carry the Enterprise ambition into FY28.</p></div>
     </div>
-    <div style="margin-top:22px"><p style="font-size:15px"><b>Decisions requested today:</b> (1) commit INR {H['commit_cr']:.0f} Cr, stretch INR 350 Cr; (2) move H2 event budget to a 4-person existing-client desk and re-issue H2 quotas; (3) mandate the CRM rules and weekly forecast call on cleaned data from 1 December.</p></div>"""
+    <div class=ladder>
+      <div class=rung><div class=k>Low case</div><div class=v>{cr(low)}</div><div class=d>forecast if conversion matches the worst back-test</div></div>
+      <div class="rung hi"><div class=k>Commit (ask)</div><div class=v>{H['commit_cr']:.0f}</div><div class=d>{H['capacity_views']['landing_capacity_trend_cr']:.1f} capacity + {mot['low']:.1f} plan low = {H['commit_unrounded_cr']:.1f}, rounded down</div></div>
+      <div class=rung><div class=k>Forecast</div><div class=v>{cr(base)}</div><div class=d>existing business, central case, no plan</div></div>
+      <div class=rung><div class=k>Plan</div><div class=v>{cr(H['plan_adjusted_cr'])}</div><div class=d>forecast + 4 motions ({cr(mot['base'])} expected)</div></div>
+      <div class=rung><div class=k>Stretch</div><div class=v>350</div><div class=d>plan + top-of-range conversion ({H['stretch']['stretch_gap_cr']:.1f})</div></div>
+      <div class=rung><div class=k>Board target</div><div class=v>{tgt:.0f}</div><div class=d>not reachable in FY27; re-base</div></div>
+    </div>
+    <div style="margin-top:14px"><p style="font-size:15px"><b>Decisions requested today:</b> (1) commit INR {H['commit_cr']:.0f} Cr, stretch INR 350 Cr; (2) move H2 event budget to a 4-person existing-client desk and re-issue H2 quotas; (3) mandate the CRM rules and weekly forecast call on cleaned data from 1 December.</p></div>"""
     sl.append(slide("", "Mitigata | FY27 board update | data as of 31 Oct 2026", f"FY27 is forecast at INR {cr(base)} Cr, leaving a INR {cr(tgt - base)} Cr gap to target. We recommend committing INR {H['commit_cr']:.0f} Cr and stretching for INR 350 Cr.",
                     "Prepared by the Founder's Office from the CRM and finance extract. Every number is reproducible from the code and files in the appendix.",
                     body, "Booked = finance ledger. Forecast = booked + open pipeline (survival-conditioned, back-tested) + new pipeline (reference-window yield, back-tested). Method: slides 5-6, appendix A2.", "title-slide"))
@@ -286,7 +302,7 @@ def build(root: str | Path = ".") -> Path:
     body = f"""<div class=row><div class="col chart" style="flex:0.85">{svg}</div><div class=col style="flex:1.4">
       <table><tr><th style='text-align:left'>Motion</th><th>FY27 base</th><th>Range</th><th style='text-align:left'>Confidence</th><th style='text-align:left'>Owner</th></tr>{rows}
       <tr class=tot><td>Total motions</td><td>{cr(mot['base'])}</td><td style='white-space:nowrap'>{cr(mot['low'])} - {cr(mot['high'])}</td><td></td><td></td></tr></table>
-      <p style="font-size:13px;margin-top:10px"><b>No double counting:</b> M1 only opens SKUs the client has no open deal for and takes a 25% haircut for purchases that would have happened anyway (organic same-SKU rate 0.3%, same-pillar 5.8%); M2 counts half of the conversion gap above today's rate; M3 lifts deals already in the forecast using the forecast's own calibration.</p>
+      <p style="font-size:13px;margin-top:10px"><b>No double counting:</b> M1 only opens SKUs the client has no open deal for and takes a 25% haircut for purchases that would have happened anyway; the 25% is a judgment, bracketed by data (organic same-SKU rate 0.3%, same-pillar 5.8%), and the holdout will measure it; M2 counts half of the conversion gap above today's rate; M3 lifts deals already in the forecast using the forecast's own calibration.</p>
       <p style="font-size:13px"><b>Stop or shrink:</b> platinum expo booths (INR 2.4 Cr in 2026 for INR 0.1 Cr won); half of Manufacturing and GCC/US outbound calling (10-11% win rates), whose SDR hours staff a 4-person existing-client desk; discounts above 10% without approval.</p>
       <p style="font-size:13px"><b>Already running on the data (Part C):</b> {pc['clients_scored']:,} clients scored and queued from 2 Nov ({pc['holdout_accounts']} held out to measure lift); scripts generated for the top 20.</p></div></div>"""
     sl.append(slide(10, "Plan on a page", f"The GTM plan adds INR {cr(mot['base'])} Cr of expected incremental bookings, led by existing clients; it closes part of the gap, not all of it",
@@ -296,14 +312,14 @@ def build(root: str | Path = ".") -> Path:
     rec = R["reconciliation_forecast_plan_stretch"]
     ST = H["stretch"]
     short = {"+ M1": "+ M1 Existing-client CRQ cross-sell", "+ M2": "+ M2 LinkedIn 60-minute SLA", "+ M3": "+ M3 Enterprise deal desk",
-             "+ M4": "+ M4 Outbound refocus"}
+             "+ M4": "+ M4 Outbound refocus (assumed)"}
     rrows = ""
     for r in rec.itertuples():
         lab = short.get(r.line[:4], r.line.replace(" (existing business, no plan)", ""))
         rrows += f"<tr{' class=tot' if r.line.startswith('=') else ''}><td>{lab}</td><td>{r.inr_cr:,.1f}</td><td style='text-align:left'>{r.type}</td></tr>"
     body = f"""<div class=row><div class=col style="flex:1.05"><table style="font-size:12px"><tr><th>From forecast to stretch</th><th>INR Cr</th><th style='text-align:left'>Type</th></tr>{rrows}</table>
       <p style="font-size:12px">The stretch's last INR {ST['stretch_gap_cr']:.1f} Cr needs pre-PO pipeline to convert at {ST['pre_po_multiplier_needed']:.3f} of the model instead of {ST['pre_po_multiplier_base']:.3f}; that happened in {ST['backtests_at_or_above']} of {ST['backtests']} back-tests.</p></div>
-      <div class=col><div class=card style="margin-bottom:8px"><h3>Commit: INR {H['commit_cr']:.0f} Cr</h3><p style="font-size:12.5px">Rule: capacity view with today's productivity trend (INR {H['capacity_views']['landing_capacity_trend_cr']:.1f} Cr) plus the motions at their low case (INR {mot['low']:.1f} Cr), rounded down. Flat capacity (INR {H['capacity_views']['landing_capacity_flat_cr']:.1f} Cr) and the forecast low case (INR {low:.1f} Cr) sit just below it.
+      <div class=col><div class=card style="margin-bottom:8px"><h3>Commit: INR {H['commit_cr']:.0f} Cr</h3><p style="font-size:12.5px">Capacity view with today's productivity trend <b>INR {H['capacity_views']['landing_capacity_trend_cr']:.1f} Cr</b> + motions at their low case <b>INR {mot['low']:.1f} Cr</b> = <b>INR {H['commit_unrounded_cr']:.1f} Cr</b>, rounded down to the nearest 5 = <b>INR {H['commit_cr']:.0f} Cr</b>. Flat capacity (INR {H['capacity_views']['landing_capacity_flat_cr']:.1f} Cr) and the forecast low case (INR {low:.1f} Cr) sit just below it.
         <b>Requires:</b> orphaned deals reassigned by 13 Nov; H2 quotas re-issued at 1.15x the plan (about INR 198 Cr vs INR 135 Cr today).</p></div>
       <div class=card style="margin-bottom:8px"><h3>Forecast INR {base:.1f} Cr, stretch INR 350 Cr</h3><p style="font-size:12.5px">The forecast needs productivity above any month so far; the stretch also needs the plan at base and top-of-range conversion. <b>Requires:</b> a 4-person existing-client desk, founder one day a week on the top 40 Enterprise deals, December starters on time.</p></div>
       <div class=card><h3>Board target INR 398 Cr</h3><p style="font-size:12.5px">Needs INR 45 Cr a month (1.6x run-rate) or about 85 more ramped AEs from 1 Nov. <b>Recommend:</b> re-base FY27 to the commit and move the Enterprise ambition into FY28, keeping the 12 Enterprise requisitions open so they are fully ramped by Q1 FY28.</p></div></div></div>"""

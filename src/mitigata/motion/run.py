@@ -164,7 +164,24 @@ def run(raw: str, out: str, use_llm: bool = False, top: int = 20, data: dict | N
     pd.DataFrame(fte_rows).to_csv(out / "desk_fte_scenarios.csv", index=False)
     E.workload_table().to_csv(out / "desk_workload.csv", index=False)
     n_hold, n_treat_early = int(q["holdout"].sum()), int((~q["holdout"] & q["wave"].isin(["Wave 1", "Wave 2"])).sum())
-    hd = E.holdout_design(n_hold + n_treat_early, n_hold / (n_hold + n_treat_early), E.holdout_baselines(d, 84))
+    pillar = data["products"].set_index("sku_code")["pillar"]
+    elig = q[q["holdout"] | (~q["holdout"] & q["wave"].isin(["Wave 1", "Wave 2"]))]
+    mix = elig["lead_sku"].map(pillar).value_counts(normalize=True)
+    bl = E.holdout_baselines(d, mix, 84)
+    fb = E.FUNNEL["base"]
+    p_opp = fb["reach"] * fb["meeting"] * fb["opportunity"]
+    cyc = E.cycle_days(d)
+    win_84 = float(elig.loc[~elig["holdout"], "play_win_rate"].mul(1 + (E.channel_lift(play_ev) - 1) * fb["channel_lift"]).clip(upper=0.85).mean())         * p_opp * float((cyc <= 84 - E.DAYS_TO_OPPORTUNITY).mean())
+    hd = E.holdout_design(n_treat_early, n_hold, [
+        {"metric": "Opened a deal in the lead SKU's pillar within 84 days", "role": "Primary", "baseline": bl["pillar"],
+         "expected_lift": p_opp * (1 - bl["pillar"]),
+         "derivation": f"motion opportunity rate {p_opp:.3f} x (1 - baseline): only treatment accounts without an organic deal add lift"},
+        {"metric": "Opened any new deal within 84 days", "role": "Secondary", "baseline": bl["any"],
+         "expected_lift": p_opp * (1 - bl["any"]), "derivation": f"{p_opp:.3f} x (1 - baseline)"},
+        {"metric": "Opened a deal within 84 days that was won", "role": "Secondary (low power)", "baseline": bl["won"],
+         "expected_lift": win_84 * (1 - bl["won"]),
+         "derivation": "opportunity rate x win rate x share of existing-client cycles within 70 days x (1 - baseline)"},
+    ])
     hd.to_csv(out / "holdout_design.csv", index=False)
     weekly_scorecard(q).to_csv(out / "weekly_scorecard.csv", index=False)
     params = {"funnel": E.FUNNEL, "existing_client_channel_win_lift": round(E.channel_lift(play_ev), 3), "base_fte": BASE_FTE,

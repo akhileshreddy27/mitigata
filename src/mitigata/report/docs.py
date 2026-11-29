@@ -228,11 +228,11 @@ def part_b(root: Path, R: dict) -> str:
     We <b>commit INR {H['commit_cr']:.0f} Cr</b> and stretch for INR 350 Cr (rule and evidence below).</p>
     {tbl(rec.assign(inr_cr=rec['inr_cr'].map(lambda v: cr(v, 2))).rename(columns={'line': 'From forecast to stretch', 'inr_cr': 'INR Cr', 'type': 'Type'}))}
     <div class=box><b>Why the motions do not double count the forecast.</b>
-    <ul><li><b>M1</b> never opens a SKU the client already has an open deal for; those deals are in block B. Block C (new deals) already expects existing-client purchases at the historical rate, so M1 takes a 25% incrementality haircut (Assumption).
-    The data brackets it: clients bought the <i>same</i> lead SKU organically within 180 days {R['overlap'].iloc[0]['rate']:.1%} of the time, and anything in the same pillar {R['overlap'].iloc[1]['rate']:.1%} of the time, against {R['motion_sizing'].set_index('scenario').loc['base','expected_wins'] / R['motion_sizing'].set_index('scenario').loc['base','accounts_worked']:.1%} expected wins per account worked. That puts true overlap between roughly {R['overlap'].iloc[0]['rate'] / (R['motion_sizing'].set_index('scenario').loc['base','expected_wins'] / R['motion_sizing'].set_index('scenario').loc['base','accounts_worked']):.0%} and {R['overlap'].iloc[1]['rate'] / (R['motion_sizing'].set_index('scenario').loc['base','expected_wins'] / R['motion_sizing'].set_index('scenario').loc['base','accounts_worked']):.0%}, so 25% is a middle assumption.</li>
+    <ul><li><b>M1</b> never opens a SKU the client already has an open deal for; those deals are in block B. Block C (new deals) already expects existing-client purchases at the historical rate, so M1 takes a 25% incrementality haircut. <b>The 25% is a judgment</b>, not a measured value; the data only brackets it.
+    The data brackets it: clients bought the <i>same</i> lead SKU organically within 180 days {R['overlap'].iloc[0]['rate']:.1%} of the time, and anything in the same pillar {R['overlap'].iloc[1]['rate']:.1%} of the time, against {R['motion_sizing'].set_index('scenario').loc['base','expected_wins'] / R['motion_sizing'].set_index('scenario').loc['base','accounts_worked']:.1%} expected wins per account worked. That puts true overlap between roughly {R['overlap'].iloc[0]['rate'] / (R['motion_sizing'].set_index('scenario').loc['base','expected_wins'] / R['motion_sizing'].set_index('scenario').loc['base','accounts_worked']):.0%} and {R['overlap'].iloc[1]['rate'] / (R['motion_sizing'].set_index('scenario').loc['base','expected_wins'] / R['motion_sizing'].set_index('scenario').loc['base','accounts_worked']):.0%}, so 25% is a middle judgment. The holdout (section 5) replaces it with a measured lift by January.</li>
     <li><b>M2</b> counts only extra conversions above today's conversion rate, which block C already embeds, and only half of that gap.</li>
     <li><b>M3</b> lifts the win probability of deals that are already in block B. It is applied in the model's probability space with the same back-test calibration ({ST['pre_po_multiplier_base']:.3f}), so the forecast's share of those deals is not counted twice.</li>
-    <li><b>M4</b> is an efficiency move whose number is an assumption (INR -0.5 to +1.5 Cr) rather than a measured effect.</li></ul></div>
+    <li><b>M4</b> is an <b>assumed contribution</b> (INR -0.5 to +1.5 Cr), a judgment rather than a measured effect; it is labelled "Assumed incremental" in the reconciliation.</li></ul></div>
     <p><b>The stretch's last INR {ST['stretch_gap_cr']:.1f} Cr</b> needs open pre-PO pipeline to convert at {ST['pre_po_multiplier_needed']:.3f} of the model instead of the average {ST['pre_po_multiplier_base']:.3f}. That happened in {ST['backtests_at_or_above']} of {ST['backtests']} back-tested months.
     It also needs every motion at base, December starters on time, and productivity above anything seen so far (section 2).</p>
     <p><b>Commit rule.</b> Capacity view with today's productivity trend (INR {CV['landing_capacity_trend_cr']:.1f} Cr) + motions at their low case (INR {plan['low_cr'].sum():.1f} Cr), rounded down to the nearest 5 = <b>INR {H['commit_cr']:.0f} Cr</b>.</p>
@@ -295,7 +295,7 @@ def part_b(root: Path, R: dict) -> str:
         ("Closed-won deals (eventual)", mb["expected_wins"], f"Actual play win rates x half the existing-client channel lift: average {mb['avg_win_rate']:.1%}"),
         ("Average booking value (INR lakh)", mb["avg_booking_value_inr"] / 1e5, "Actual: median won value of the lead SKU in the client's segment"),
         ("Bookings, eventual (INR Cr)", mb["eventual_bookings_inr"] / 1e7, "wins x value, account by account"),
-        ("Incremental, eventual (INR Cr)", mb["incremental_eventual_inr"] / 1e7, "x 75% incrementality (Assumption)"),
+        ("Incremental, eventual (INR Cr)", mb["incremental_eventual_inr"] / 1e7, "x 75% incrementality (judgment; data brackets overlap at 2-47%)"),
         ("Incremental, closing by 31 Mar (INR Cr)", mb["fy27_incremental_inr"] / 1e7, f"x {mb['share_closing_by_31_mar']:.0%} timing from the 31-day existing-client cycle"),
     ], columns=["Stage", "Base", "Basis"])
     f1["Base"] = f1["Base"].map(lambda v: f"{v:,.1f}")
@@ -376,18 +376,28 @@ def part_b(root: Path, R: dict) -> str:
     <p class=small>Contacts named in the files are for routing inside Mitigata's CRM only. No company or person in the workbook was contacted.</p>""")
 
     # 5 ----------------------------------------------------------------------------------------------
-    hdt = pd.DataFrame({"Metric (84 days after first touch)": hd["metric"], "Baseline rate (history)": hd["holdout_baseline_rate"].map(lambda v: f"{v:.1%}"),
-                        "Treatment": hd["treatment_accounts"], "Holdout": hd["holdout_accounts"],
-                        "Minimum detectable lift (pts)": hd["minimum_detectable_lift_pts"].map(lambda v: f"{v:.1f}")})
-    s.append(f"""<h2>5. Measuring incrementality: wait-list holdout (proposed design, built into the list)</h2>
-    <ul><li><b>Eligibility:</b> clients scheduled for first touch in Waves 1-2 (2 Nov - 25 Dec) with no open deal on the lead SKU.</li>
-    <li><b>Randomisation:</b> within each owner pod, a seeded random 20% is drawn as holdout ({pc['holdout_accounts']} accounts; seed 27, so it is reproducible). Holdout accounts are moved to the end of the queue: business as usual until late February, then worked. This 'wait-list' design costs timing, not the accounts.</li>
-    <li><b>Treatment:</b> the remaining Wave 1-2 accounts get the full cadence.</li>
-    <li><b>Measurement period:</b> 84 days from each treatment account's first touch. Compare opportunities created, pipeline, meetings (treatment only) and won deals, treatment vs holdout.</li>
-    <li><b>Success metric:</b> difference in the share of accounts opening an opportunity. The base plan expects about 23 points of lift.</li></ul>
-    {tbl(hdt, num_cols=['Baseline rate (history)', 'Treatment', 'Holdout', 'Minimum detectable lift (pts)'])}
-    <p><b>Limitations.</b> With {pc['holdout_accounts']} holdout accounts the test can detect a lift of about 12 points in opportunity creation (80% power, 5% two-sided). That is enough for the expected effect, but not for won-deal or bookings lift inside the year.
-    Bookings incrementality is read in Q1 FY28 once holdout accounts have been worked and both groups have closed. Holdout accounts are also reachable by other channels (partners, inbound), which dilutes the measured lift: it is a conservative estimate.</p>""")
+    hdt = pd.DataFrame({"Metric (84 days after first touch)": hd["metric"], "Role": hd["role"],
+                        "Holdout rate (history)": hd["holdout_baseline_rate"].map(lambda v: f"{v:.1%}"),
+                        "SE (pts)": hd["standard_error_pts"].map(lambda v: f"{v:.1f}"),
+                        "Min. detectable lift (pts)": hd["minimum_detectable_lift_pts"].map(lambda v: f"{v:.1f}"),
+                        "Expected lift (pts)": hd["expected_lift_pts"].map(lambda v: f"{v:.1f}"),
+                        "Power": hd["power_for_expected_lift"].map(lambda v: f"{v:.0%}")})
+    nt_, nc_ = int(hd["treatment_accounts"].iloc[0]), int(hd["holdout_accounts"].iloc[0])
+    prim = hd.iloc[0]
+    s.append(f"""<h2 class=pb>5. Measuring incrementality: wait-list holdout (proposed design, built into the list)</h2>
+    <ul><li><b>Eligibility:</b> clients scheduled for first touch in Waves 1-2 (2 Nov - 25 Dec) with no open deal on the lead SKU: {nt_ + nc_} accounts.</li>
+    <li><b>Randomisation:</b> within each owner pod, a seeded random 20% is drawn as holdout ({nc_} accounts; seed 27, reproducible). Holdout accounts move to the end of the queue: business as usual until late February, then worked. This wait-list design costs timing, not the accounts; the cost is already inside M1.</li>
+    <li><b>Treatment:</b> the other {nt_} Wave 1-2 accounts get the full cadence.</li>
+    <li><b>Measurement period:</b> 84 days from first touch (holdout measured over the same calendar window).</li>
+    <li><b>Primary metric:</b> share of accounts opening a deal in the lead SKU's pillar. It is closest to what the motion does and has the lowest background rate, so it gives the most power. Secondary: any new deal; a won deal.</li></ul>
+    {tbl(hdt, num_cols=['Holdout rate (history)', 'SE (pts)', 'Min. detectable lift (pts)', 'Expected lift (pts)', 'Power'])}
+    <p class=small><b>How it is calculated.</b> Holdout rates are what clients actually did in 84 days after 28 Feb, 30 Apr and 30 Jun 2026 (pillar rate weighted by the eligible accounts' lead-SKU pillar mix).
+    SE = sqrt(p(1 - p)(1/{nt_} + 1/{nc_})); minimum detectable lift = (1.96 + 0.84) x SE (5% two-sided, 80% power); power = Phi(expected lift / SE - 1.96).
+    Expected lift = motion opportunity rate (60% x 55% x 70% = 23.1% of accounts) x (1 - holdout rate), because treated accounts that would have opened a deal anyway add nothing.
+    An earlier draft quoted about 23 points of lift for 'any new deal'; that ignored this overlap, and the correct figure is {hd.iloc[1]['expected_lift_pts']:.0f} points.</p>
+    <p><b>What the test can and cannot show.</b> The primary metric is well powered (minimum detectable lift {prim['minimum_detectable_lift_pts']:.1f} points against about {prim['expected_lift_pts']:.0f} expected), and stays detectable even in the low funnel case (13.5% opportunity rate x (1 - {prim['holdout_baseline_rate']:.1%}), about 12 points).
+    Won deals are at the edge ({hd.iloc[2]['power_for_expected_lift']:.0%} power), and a bookings lift cannot be measured inside FY27. That is read in Q1 FY28, after holdout accounts are worked and both groups have closed.
+    Holdout accounts can still arrive through partners or inbound, which dilutes the measured lift: the result is a conservative estimate. Assumes accounts respond independently; pods are balanced by stratification.</p>""")
 
     # 6 ----------------------------------------------------------------------------------------------
     dm = sig.loc["authority: decision_maker_engaged"]
@@ -460,6 +470,7 @@ def part_b(root: Path, R: dict) -> str:
 
     # 8 ----------------------------------------------------------------------------------------------
     lo95 = wilson_low(ec_wr, ec_n)
+    hd = R["holdout_design"]
     s.append(f"""<h2 class=pb>8. Execution calendar: 30 / 60 / 90 days (Day 1 = Monday 2 November 2026)</h2>
     <table><tr><th>Window</th><th>Focus</th><th>Track every week</th><th>Governance work</th></tr>
     <tr><td><b>Days 0-30</b><br>2 Nov - 1 Dec</td><td><ul><li>CRM hygiene: orphaned deals reassigned by 13 Nov; stale list reviewed</li><li>Target list and scoring validated by pod managers (spot-check 30 accounts each)</li>
@@ -477,7 +488,7 @@ def part_b(root: Path, R: dict) -> str:
     <tr><td>Week 4</td><td>Reach rate</td><td>43%</td><td>60%</td><td>43% is the single-call connect rate in the activity log; a full cadence should beat one call. 60% is the base plan.</td></tr>
     <tr><td>Week 4</td><td>Meetings per 100 accounts touched</td><td>17</td><td>33</td><td>Half the base funnel (60% x 55%); at base the plan holds.</td></tr>
     <tr><td>Week 8 (first 20 decided)</td><td>Opportunity win rate</td><td>{pop_wr:.0%} (stop)</td><td>{lo95:.0%}</td><td>Below {pop_wr:.0%} = no better than any other cross-sell (population rate); {lo95:.0%} = lower 95% bound of the historical existing-client win rate ({ec_wr:.0%}, n={ec_n}).</td></tr>
-    <tr><td>Day 84</td><td>Opportunity lift vs holdout</td><td>Below 12 pts: not proven, keep at 4 FTE</td><td>12 pts or more: add 2 FTE and extend to new CRQ clients</td><td>12 points is the minimum detectable lift with the holdout size.</td></tr></table>
+    <tr><td>Day 84</td><td>Lift vs holdout in deals opened in the lead pillar</td><td>Below {hd.iloc[0]['minimum_detectable_lift_pts']:.0f} pts: not proven, stay at 4 FTE and fix</td><td>{hd.iloc[0]['minimum_detectable_lift_pts']:.0f} pts or more: add 2 FTE and extend to new CRQ clients</td><td>{hd.iloc[0]['minimum_detectable_lift_pts']:.1f} points is the minimum detectable lift for the primary metric (section 5).</td></tr></table>
     <h3>What we will deliberately not do</h3>
     <ul><li>No email campaigns of any kind.</li><li>No new expo booths or sponsorships in FY27.</li><li>No discount-led quarter-end pushes.</li><li>No new SKUs or bundles before 31 March.</li>
     <li>No re-platforming of the CRM.</li><li>No counting of pipeline that fails the rules toward coverage.</li><li>No hiring beyond the open requisitions for FY27.</li><li>No contact with holdout accounts before their wave.</li></ul>""")
@@ -522,7 +533,7 @@ def part_c(root: Path, R: dict) -> str:
     <tr><td>Proposals</td><td class=n>{b['proposals']:,.0f}</td><td>Actual 69% of existing-client deals reach Scoping</td></tr>
     <tr><td>Wins (eventual)</td><td class=n>{b['expected_wins']:,.0f}</td><td>Actual play win rates x half the channel lift = {b['avg_win_rate']:.1%}</td></tr>
     <tr><td>Average booking value</td><td class=n>INR {b['avg_booking_value_inr'] / 1e5:.1f} L</td><td>Actual median won value of the lead SKU in segment</td></tr>
-    <tr><td>Incremental bookings, eventual</td><td class=n>INR {b['incremental_eventual_inr'] / 1e7:.1f} Cr</td><td>x 75% incrementality (Assumption; bracketed by data, Part B section 1)</td></tr>
+    <tr><td>Incremental bookings, eventual</td><td class=n>INR {b['incremental_eventual_inr'] / 1e7:.1f} Cr</td><td>x 75% incrementality (a judgment; data brackets overlap at 2-47%, Part B section 1)</td></tr>
     <tr class=tot><td>Incremental, by 31 March</td><td class=n>INR {b['fy27_incremental_inr'] / 1e7:.1f} Cr</td><td>x {b['share_closing_by_31_mar']:.0%} closing in time (31-day cycle)</td></tr></table>
 
     <h2>2. Cleaned data layer</h2>
@@ -588,8 +599,10 @@ def part_c(root: Path, R: dict) -> str:
 
     <h2>8. Measurement</h2>
     <p><b>Weekly view:</b> <code>weekly_scorecard.csv</code>, one row per week with cumulative targets (accounts touched, reached, meetings, opportunities) and blank actuals, plus holdout opportunities, filled by the desk lead each Monday.</p>
-    <p><b>Incrementality:</b> a wait-list holdout of {pc['holdout_accounts']} Wave 1-2 accounts, stratified by pod (seed 27), deferred to the end of the queue. At day 84 the test can detect about {hd.iloc[0]['minimum_detectable_lift_pts']:.0f} points of lift in opportunity creation (80% power), against about 23 points expected. Bookings lift is read in Q1 FY28.</p>
-    <p><b>Stop / fix / scale:</b> reach below 43% or meetings below 17 per 100 at week 4: fix the list or message. Win rate below 39% on the first 20 decided deals at week 8: stop (no better than other cross-sell). Lift of 12 points or more at day 84: add 2 FTE and extend to new CRQ clients. All thresholds are derived in Part B section 8.</p>
+    <p><b>Incrementality:</b> a wait-list holdout of {pc['holdout_accounts']} Wave 1-2 accounts ({int(hd.iloc[0]['treatment_accounts'])} treated), stratified by pod (seed 27) and deferred to the end of the queue.
+    Primary metric: deal opened in the lead SKU's pillar within 84 days. Holdout rate {hd.iloc[0]['holdout_baseline_rate']:.1%}, minimum detectable lift {hd.iloc[0]['minimum_detectable_lift_pts']:.1f} points, expected {hd.iloc[0]['expected_lift_pts']:.0f} points.
+    Secondary: any new deal (MDE {hd.iloc[1]['minimum_detectable_lift_pts']:.1f}, expected {hd.iloc[1]['expected_lift_pts']:.0f}, power {hd.iloc[1]['power_for_expected_lift']:.0%}); won deal (power {hd.iloc[2]['power_for_expected_lift']:.0%}). Bookings lift is read in Q1 FY28. The formulas are in Part B section 5.</p>
+    <p><b>Stop / fix / scale:</b> reach below 43% or meetings below 17 per 100 at week 4: fix the list or message. Win rate below 39% on the first 20 decided deals at week 8: stop (no better than other cross-sell). Lift of {hd.iloc[0]['minimum_detectable_lift_pts']:.0f} points or more in the primary metric at day 84: add 2 FTE and extend to new CRQ clients. All thresholds are derived in Part B section 8.</p>
     <p><b>Tie-back to Part A:</b> the base forecast (INR 334.5 Cr) contains none of this motion. It enters only as M1 on the plan (INR {b['fy27_incremental_inr'] / 1e7:.1f} Cr), and the commit (INR {R['head']['commit_cr']:.0f} Cr) uses only its low case.
     Deals the motion creates enter block B on the next Monday run and are forecast like every other deal, so the forecast learns from real conversion rather than these assumptions.</p>""")
     return "".join(s)
