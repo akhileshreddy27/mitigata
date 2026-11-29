@@ -1,0 +1,15 @@
+# confidential source data and regenerable cleaned tables
+data/raw/
+data/clean/
+# python
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.venv/
+# office lock files
+~$*
+
+# generated from the confidential dataset: shared in the submission zip, not in the repo
+outputs/
+deliverables/
